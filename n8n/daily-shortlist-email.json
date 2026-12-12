@@ -1,0 +1,86 @@
+{
+  "name": "AI Resume Screening - Daily Shortlist Email",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "12d2e9a3-c25c-4506-95db-804760dfe71c",
+      "name": "Every day at 8 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "url": "http://backend:4000/api/automation/daily-shortlist",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "24b4a2b9-d4ad-44f7-aa76-d7b419c11cb5",
+      "name": "Fetch ranked shortlist",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const payload = $input.first().json.data;\nif (!payload) throw new Error('Shortlist API returned no data.');\nconst escapeHtml = (value) => String(value ?? '').replace(/[&<>\\\"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\\\"': '&quot;', \"'\": '&#39;' })[char]);\nconst date = new Intl.DateTimeFormat('en-IN', { dateStyle: 'full', timeZone: 'Asia/Kolkata' }).format(new Date(payload.generatedAt));\nconst sections = (payload.jobs || []).map((item) => {\n  const rows = item.candidates.map((candidate, index) => `<tr><td>${index + 1}</td><td><strong>${escapeHtml(candidate.name)}</strong><br><a href=\"mailto:${escapeHtml(candidate.email)}\">${escapeHtml(candidate.email)}</a><br>${escapeHtml(candidate.currentTitle || 'Title not provided')} · ${escapeHtml(candidate.location || 'Location not provided')}</td><td><strong>${Number(candidate.score).toFixed(1)} / 10</strong><br>${Math.round((candidate.criteriaCoverage || 0) * 100)}% evidence coverage</td><td>${escapeHtml(candidate.decision || 'New')}</td><td>${escapeHtml(candidate.summary || 'No evaluation summary.')}</td></tr>`).join('');\n  return `<h2>${escapeHtml(item.job.title)}${item.job.department ? ` — ${escapeHtml(item.job.department)}` : ''}</h2><p>${item.totalScored} evaluated · ${item.totalApplicants} total applicants · showing up to 10</p><table><thead><tr><th>#</th><th>Candidate</th><th>AI score</th><th>HR status</th><th>Evaluation summary</th></tr></thead><tbody>${rows}</tbody></table>`;\n}).join('');\nconst html = `<!doctype html><html><body style=\"font-family:Arial,sans-serif;color:#1e293b\"><h1>Daily candidate shortlist</h1><p>${escapeHtml(date)} · ${payload.shortlistedCandidates} evaluated candidates across ${payload.jobsWithShortlist} jobs</p>${sections || '<p>No candidates have completed an evaluation for open jobs yet.</p>'}<p style=\"margin-top:24px;color:#475569\"><strong>Human review required:</strong> AI scores are advisory. Review the resume evidence and make every hiring decision in the HR dashboard.</p></body></html>`;\nreturn [{ json: { subject: `Daily candidate shortlist — ${date}`, html } }];"
+      },
+      "id": "3ebd1db5-38a8-4212-a9c1-f34a5fdf6bd2",
+      "name": "Format shortlist email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "fromEmail": "AI Resume Screening <replace-with-verified-sender@example.com>",
+        "toEmail": "replace-with-hr-recipient@example.com",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "4819c96e-f9e9-4af3-8f23-3384f73d319a",
+      "name": "Email HR shortlist",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [960, 300]
+    }
+  ],
+  "connections": {
+    "Every day at 8 AM": {
+      "main": [[{ "node": "Fetch ranked shortlist", "type": "main", "index": 0 }]]
+    },
+    "Fetch ranked shortlist": {
+      "main": [[{ "node": "Format shortlist email", "type": "main", "index": 0 }]]
+    },
+    "Format shortlist email": {
+      "main": [[{ "node": "Email HR shortlist", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "versionId": "fe394bf8-5b8b-4a19-97ae-ef9b1729842f",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

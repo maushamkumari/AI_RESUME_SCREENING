@@ -1,0 +1,42 @@
+services:
+  backend:
+    environment:
+      TRUST_PROXY_HOPS: "2"
+      CORS_ORIGIN: ${CORS_ORIGIN_DOCKER:?Set CORS_ORIGIN_DOCKER in .env.production}
+
+  n8n:
+    environment:
+      N8N_HOST: ${N8N_DOMAIN:?Set N8N_DOMAIN in .env.production}
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: https
+      N8N_EDITOR_BASE_URL: https://${N8N_DOMAIN:?Set N8N_DOMAIN in .env.production}
+      WEBHOOK_URL: https://${N8N_DOMAIN:?Set N8N_DOMAIN in .env.production}/
+      N8N_PROXY_HOPS: "1"
+      N8N_SECURE_COOKIE: "true"
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in .env.production}
+      N8N_DOMAIN: ${N8N_DOMAIN:?Set N8N_DOMAIN in .env.production}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env.production}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      frontend:
+        condition: service_healthy
+      n8n:
+        condition: service_healthy
+    networks:
+      - app
+
+volumes:
+  caddy_data:
+  caddy_config:
