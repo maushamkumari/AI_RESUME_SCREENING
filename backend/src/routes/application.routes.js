@@ -56,13 +56,13 @@ async function extractText(file, filename) {
 
 router.get('/jobs', asyncHandler(async (_req, res) => {
   const now = new Date();
-  const jobs = await Job.find({ status: 'Open' }).sort({ createdAt: -1 }).select('title department description employmentType criteria applicationStartAt applicationEndAt createdAt');
+  const jobs = await Job.find({ status: 'Open', isDeleted: { $ne: true } }).sort({ createdAt: -1 }).select('title department description employmentType criteria applicationStartAt applicationEndAt createdAt');
   return res.json({ data: jobs.map((job) => serializeJobWindow(job, now)), serverTime: now.toISOString() });
 }));
 
 router.get('/jobs/:jobId', asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.jobId)) throw new HttpError(404, 'JOB_NOT_FOUND', 'This job opening is not available.');
-  const job = await Job.findById(req.params.jobId);
+  const job = await Job.findOne({ _id: req.params.jobId, isDeleted: { $ne: true } });
   if (!job) throw new HttpError(404, 'JOB_NOT_FOUND', 'This job opening is not available.');
   const now = new Date();
   return res.json({ data: serializeJobWindow(job, now), serverTime: now.toISOString() });
@@ -70,7 +70,7 @@ router.get('/jobs/:jobId', asyncHandler(async (req, res) => {
 
 router.post('/jobs/:jobId/applications', upload.single('resume'), asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.jobId)) throw new HttpError(404, 'JOB_NOT_FOUND', 'This job opening is not available.');
-  const job = await Job.findOne({ _id: req.params.jobId, status: 'Open' });
+  const job = await Job.findOne({ _id: req.params.jobId, status: 'Open', isDeleted: { $ne: true } });
   if (!job) throw new HttpError(404, 'JOB_NOT_FOUND', 'This job opening is not available.');
   // Capture the server receipt time after upload parsing and before expensive resume parsing.
   // A submission received at or after the closing instant is always rejected.

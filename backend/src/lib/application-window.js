@@ -23,7 +23,7 @@ export function parseApplicationDate(value, field) {
 }
 
 export function applicationStatus(job, now = new Date()) {
-  if (job.status !== 'Open') return 'Expired';
+  if (job.isDeleted || job.status !== 'Open') return 'Expired';
   const start = job.applicationStartAt ? new Date(job.applicationStartAt).getTime() : null;
   const end = job.applicationEndAt ? new Date(job.applicationEndAt).getTime() : null;
 

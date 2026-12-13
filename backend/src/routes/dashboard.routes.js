@@ -6,7 +6,7 @@ import { asyncHandler } from '../middleware/async-handler.js';
 const router = Router();
 router.get('/summary', asyncHandler(async (_req, res) => {
   const [activeJobs, totalApplicants, toReview, rankedCount, decisionGroups, topCandidates] = await Promise.all([
-    Job.countDocuments({ status: 'Open' }),
+    Job.countDocuments({ status: 'Open', isDeleted: { $ne: true } }),
     Candidate.countDocuments(),
     Candidate.countDocuments({ decision: { $in: ['New', 'Reviewing'] } }),
     Candidate.countDocuments({ 'evaluation.overallScore': { $type: 'number' } }),

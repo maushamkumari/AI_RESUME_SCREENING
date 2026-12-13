@@ -24,3 +24,15 @@
 .window-message.upcoming{color:#8b621e;background:#fff7e5;border:1px solid #f6e4bc}
 .window-message.expired{color:#87565d;background:#fbf0f1;border:1px solid #efd9dc}
 @media(max-width:640px){.application-window-summary{margin:0 8px 10px;padding:11px}.application-window-heading,.public-window-heading{align-items:flex-start;flex-direction:column;gap:8px}.application-countdown{text-align:left}.application-window-dates{grid-template-columns:1fr;gap:8px}.application-window-dates strong{font-size:14px}.job-modal input[type="datetime-local"]{font-size:16px}}
+.job-nav-row{display:flex;align-items:center;gap:3px;min-width:0}
+.job-nav-row .job-nav-item{width:auto;min-width:0;flex:1}
+.job-delete-icon{flex:none;color:#a17b80;opacity:.78}
+.job-delete-icon:hover{background:#fbefef;color:#b64f58;opacity:1}
+.delete-job-modal>p{line-height:1.55}
+.delete-job-modal .delete-job-name{font-size:20px;font-weight:700;color:#38364c;margin:0 0 9px;overflow-wrap:anywhere}
+.delete-modal-icon{color:#b85c63;background:#fff0f1}
+.button.danger{background:#b9525d;border:1px solid #b9525d;color:#fff;box-shadow:0 2px 4px #8d344022}
+.button.danger:hover{background:#a94450}
+.button.danger:disabled{opacity:.58}
+@media(max-width:640px){.job-focus-controls{gap:4px}.job-focus-controls .applicant-count{display:none}.delete-job-modal .modal-actions{flex-direction:column-reverse}.delete-job-modal .modal-actions .button{width:100%}}
+@media(max-width:980px){.welcome-row{align-items:flex-start;flex-wrap:wrap;gap:14px}.welcome-row>div:first-child{min-width:0;max-width:100%}.welcome-actions{width:100%;min-width:0;max-width:100%;flex-wrap:wrap}.welcome-actions .button{min-width:0;max-width:100%;height:auto;min-height:44px;padding:8px 10px;white-space:normal;overflow-wrap:anywhere;line-height:1.25}.welcome-actions .button svg{flex:none}}

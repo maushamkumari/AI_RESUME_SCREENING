@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  Activity, ArrowDown, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, BriefcaseBusiness,
+  Activity, Archive, ArrowDown, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, BriefcaseBusiness,
   Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, Download, FileText,
   Filter, LayoutDashboard, ListFilter, MapPin, MoreHorizontal, Plus, Search, Sparkles,
-  Upload, Users, X,
+  Trash2, Upload, Users, X,
 } from 'lucide-react';
 import { apiRequest } from './api.js';
 import './styles.css';
@@ -89,6 +89,9 @@ function App() {
   const [decisionNote, setDecisionNote] = useState('');
   const [showJobModal, setShowJobModal] = useState(false);
   const [showJobMenu, setShowJobMenu] = useState(false);
+  const [showArchivedJobs, setShowArchivedJobs] = useState(false);
+  const [jobToDelete, setJobToDelete] = useState(null);
+  const [deletingJobId, setDeletingJobId] = useState('');
   const [loading, setLoading] = useState(Boolean(token));
   const [candidateLoading, setCandidateLoading] = useState(false);
   const [busyAction, setBusyAction] = useState('');
@@ -116,7 +119,7 @@ function App() {
     setPageError('');
     Promise.all([
       apiRequest('/auth/me', { token }),
-      apiRequest('/jobs', { token }),
+      apiRequest(showArchivedJobs ? '/jobs?includeDeleted=true' : '/jobs', { token }),
       apiRequest('/dashboard/summary', { token }),
     ]).then(([identity, jobResult, dashboard]) => {
       if (cancelled) return;
@@ -124,14 +127,15 @@ function App() {
       setJobs(jobResult.data || []);
       if (jobResult.serverTime) setServerClockOffset(Date.parse(jobResult.serverTime) - Date.now());
       setSummary(dashboard.data || {});
-      setSelectedJobId((current) => jobResult.data.some((job) => job.id === current) ? current : jobResult.data[0]?.id || '');
+      const visibleJobs = (jobResult.data || []).filter((job) => showArchivedJobs ? job.isDeleted : !job.isDeleted);
+      setSelectedJobId((current) => visibleJobs.some((job) => job.id === current) ? current : visibleJobs[0]?.id || '');
     }).catch((error) => {
       if (cancelled) return;
       if (error.status === 401) signOut();
       else setPageError(error.message);
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [token, refreshKey]);
+  }, [token, refreshKey, showArchivedJobs]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
@@ -288,10 +292,32 @@ function App() {
   }
 
   async function copyApplicationLink() {
-    if (!selectedJob) return;
+    if (!selectedJob || selectedJob.isDeleted) return;
     const link = `${window.location.origin}/apply/${selectedJob.id}`;
     try { await navigator.clipboard.writeText(link); notify('Candidate application link copied'); }
     catch { notify(link); }
+  }
+
+  async function deleteJob() {
+    const job = jobToDelete;
+    if (!job || deletingJobId) return;
+    setDeletingJobId(job.id);
+    try {
+      await apiRequest(`/jobs/${job.id}`, { token, method: 'DELETE' });
+      setJobs((current) => current.filter((item) => item.id !== job.id));
+      if (selectedJobId === job.id) {
+        setSelectedJobId('');
+        setCandidates([]);
+        setTotalCandidates(0);
+      }
+      setJobToDelete(null);
+      notify('Job moved to archived jobs. Candidate records were preserved.');
+      refresh();
+    } catch (error) {
+      notify(error.message || 'The job could not be deleted. Please try again.');
+    } finally {
+      setDeletingJobId('');
+    }
   }
 
   if (window.location.pathname.startsWith('/apply/')) return <ApplicantPage />;
@@ -307,7 +333,8 @@ function App() {
     { title: 'AI ranked', value: summary.rankedCount || 0, icon: Sparkles, tone: 'green' },
   ];
   const greetingName = (admin?.email || 'HR').split('@')[0].replace(/[._-]/g, ' ');
-  const selectedApplicationStatus = selectedJob ? getApplicationStatus(selectedJob, clockNow + serverClockOffset) : '';
+  const selectedApplicationStatus = selectedJob ? (selectedJob.isDeleted ? 'Deleted' : getApplicationStatus(selectedJob, clockNow + serverClockOffset)) : '';
+  const navigationJobs = jobs.filter((job) => showArchivedJobs ? job.isDeleted : !job.isDeleted && job.status === 'Open');
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -318,22 +345,22 @@ function App() {
         <button className={`nav-item ${activeNav === 'Overview' ? 'active' : ''}`} onClick={() => { setActiveNav('Overview'); setPage(1); }}><LayoutDashboard size={18} /><span>Overview</span></button>
         <button className={`nav-item ${activeNav === 'Candidates' ? 'active' : ''}`} onClick={() => { setActiveNav('Candidates'); setPage(1); }}><Users size={18} /><span>Candidates</span><span className="nav-count">{summary.totalApplicants || 0}</span></button>
       </nav>
-      <div className="side-section-head"><span className="side-label">OPEN JOBS</span><button className="icon-button side-add" onClick={() => setShowJobModal(true)} aria-label="Add a job"><Plus size={16} /></button></div>
-      <div className="job-nav">{jobs.filter((job) => job.status === 'Open').map((job, index) => <button key={job.id} onClick={() => { setSelectedJobId(job.id); setActiveNav('Overview'); setPage(1); }} className={`job-nav-item ${selectedJobId === job.id ? 'selected' : ''}`}><i className={`job-dot ${avatarColors[index % avatarColors.length]}`} /><span>{job.title}</span><span className="job-nav-count">{job.applicantCount || 0}</span></button>)}</div>
+      <div className="side-section-head"><span className="side-label">{showArchivedJobs ? 'ARCHIVED JOBS' : 'OPEN JOBS'}</span><button className="icon-button side-add" onClick={() => setShowJobModal(true)} aria-label="Add a job"><Plus size={16} /></button></div>
+      <div className="job-nav">{navigationJobs.map((job, index) => <div className="job-nav-row" key={job.id}><button onClick={() => { setSelectedJobId(job.id); setActiveNav('Overview'); setPage(1); }} className={`job-nav-item ${selectedJobId === job.id ? 'selected' : ''}`}><i className={`job-dot ${avatarColors[index % avatarColors.length]}`} /><span>{job.title}</span><span className="job-nav-count">{job.applicantCount || 0}</span></button>{!showArchivedJobs && <button className="icon-button job-delete-icon" onClick={() => setJobToDelete(job)} aria-label={`Delete ${job.title}`} disabled={Boolean(deletingJobId)}><Trash2 size={15} /></button>}</div>)}</div>
       <div className="sidebar-bottom"><div className="plan-card"><div className="plan-icon"><Sparkles size={15} /></div><strong>AI assists. HR decides.</strong><p>Scores support review and never make hiring decisions.</p><button onClick={() => notify('Review every candidate against job-related evidence.')}>Review principles <ArrowRight size={14} /></button></div><button className="nav-item bottom-link" onClick={() => notify('Candidate and resume data stays in your workspace database.')}><CircleHelp size={18} /><span>Help &amp; support</span></button><button className="profile-row" onClick={signOut}><div className="profile-avatar">{initials(admin?.email?.split('@')[0])}</div><span className="profile-copy"><strong>{admin?.email || 'Admin'}</strong><small>Sign out</small></span><MoreHorizontal size={18} /></button></div>
     </aside>
 
     <main className="main-area" id="top">
       <header className="topbar"><div className="breadcrumb"><span>Workspace</span><ChevronRight size={14} /><strong>{activeNav}</strong></div><div className="top-actions"><div className="search-global"><Search size={16} /><input value={query} onChange={(event) => { setQuery(event.target.value); if (page !== 1) setPage(1); }} placeholder="Search candidates..." aria-label="Search candidates" /><kbd>Ctrl K</kbd></div><button className="top-icon" aria-label="Refresh dashboard" onClick={refresh}><Bell size={18} /></button><div className="top-divider" /><button className="top-profile" onClick={signOut}><div className="profile-avatar small">{initials(admin?.email?.split('@')[0])}</div><ChevronDown size={14} /></button></div></header>
       <div className="page-content">
-        <section className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> LIVE WORKSPACE</div><h1>Good morning, {greetingName}</h1><p>Review candidates using evidence tied to each job’s criteria.</p></div><div className="welcome-actions"><button className="button secondary" onClick={copyApplicationLink} disabled={!selectedJob}><Upload size={16} /> Copy application link</button><button className="button primary" onClick={() => setShowJobModal(true)}><Plus size={17} /> Create a job</button></div></section>
+        <section className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> LIVE WORKSPACE</div><h1>Good morning, {greetingName}</h1><p>Review candidates using evidence tied to each job’s criteria.</p></div><div className="welcome-actions"><button className="button secondary" onClick={() => { setShowArchivedJobs((value) => !value); setSelectedJobId(''); }}><Archive size={16} /> {showArchivedJobs ? 'Active jobs' : 'Archived jobs'}</button><button className="button secondary" onClick={copyApplicationLink} disabled={!selectedJob || selectedJob.isDeleted}><Upload size={16} /> Copy application link</button><button className="button primary" onClick={() => setShowJobModal(true)}><Plus size={17} /> Create a job</button></div></section>
         {pageError && <div className="inline-error"><span>{pageError}</span><button onClick={() => { setPageError(''); refresh(); }}>Retry</button></div>}
         <section className="metric-grid" aria-label="Hiring overview">{metrics.map(({ title, value, icon: Icon, tone }) => <article className="metric-card" key={title}><div className="metric-heading"><span>{title}</span><span className={`metric-icon ${tone}`}><Icon size={17} /></span></div><div className="metric-value">{value}</div><div className="metric-foot">Live from your workspace database<span>{title === 'AI ranked' ? 'Scored candidates' : 'Current total'}</span></div></article>)}</section>
         <section className="content-grid">
           <div className="panel candidates-panel"><div className="panel-header"><div><div className="panel-title-line"><h2>{rankedMode ? 'Top 10 candidates' : 'All applicants'}</h2>{rankedMode && <span className="subtle-badge"><Sparkles size={12} /> Evidence ranked</span>}</div><p>{rankedMode ? 'Highest scored candidates for the selected job' : 'Review each application and record a human decision'}</p></div><button className="text-link" onClick={() => { setActiveNav(rankedMode ? 'Candidates' : 'Overview'); setPage(1); }}>{rankedMode ? 'View all applicants' : 'Back to overview'} <ArrowRight size={15} /></button></div>
-            {selectedJob ? <div className="job-focus"><div className="job-focus-left"><span className="focus-icon"><BriefcaseBusiness size={17} /></span><div><strong>{selectedJob.title}</strong><span>{selectedJob.department || 'Team'} · {selectedJob.employmentType}</span></div></div><div className="job-focus-controls"><span className="applicant-count"><Users size={14} />{selectedJob.applicantCount || 0} applicants</span><div className="menu-wrap"><button className="icon-button" aria-label="Job options" onClick={() => setShowJobMenu(!showJobMenu)}><MoreHorizontal size={19} /></button>{showJobMenu && <div className="dropdown-menu"><button onClick={() => { setShowJobMenu(false); setShowJobModal(true); }}>Create another job</button><button onClick={() => { setShowJobMenu(false); copyApplicationLink(); }}>Copy application link</button></div>}</div></div></div> : <div className="empty-panel-message"><BriefcaseBusiness size={26} /><strong>No open jobs yet</strong><span>Create a job with clear, job-related requirements to start receiving candidates.</span><button className="button primary" onClick={() => setShowJobModal(true)}><Plus size={15} /> Create your first job</button></div>}
+            {selectedJob ? <div className="job-focus"><div className="job-focus-left"><span className="focus-icon"><BriefcaseBusiness size={17} /></span><div><strong>{selectedJob.title}</strong><span>{selectedJob.department || 'Team'} · {selectedJob.employmentType}</span></div></div><div className="job-focus-controls">{selectedJob.isDeleted ? <span className="application-badge expired">Archived</span> : <button className="icon-button job-delete-icon" onClick={() => setJobToDelete(selectedJob)} aria-label={`Delete ${selectedJob.title}`} disabled={Boolean(deletingJobId)}><Trash2 size={17} /></button>}<span className="applicant-count"><Users size={14} />{selectedJob.applicantCount || 0} applicants</span><div className="menu-wrap"><button className="icon-button" aria-label="Job options" onClick={() => setShowJobMenu(!showJobMenu)}><MoreHorizontal size={19} /></button>{showJobMenu && <div className="dropdown-menu"><button onClick={() => { setShowJobMenu(false); setShowJobModal(true); }}>Create another job</button>{!selectedJob.isDeleted && <button onClick={() => { setShowJobMenu(false); copyApplicationLink(); }}>Copy application link</button>}</div>}</div></div></div> : <div className="empty-panel-message"><BriefcaseBusiness size={26} /><strong>{showArchivedJobs ? 'No archived jobs' : 'No open jobs yet'}</strong><span>{showArchivedJobs ? 'Deleted job roles will appear here with their candidate and screening history.' : 'Create a job with clear, job-related requirements to start receiving candidates.'}</span><button className="button primary" onClick={() => setShowJobModal(true)}><Plus size={15} /> Create a job</button></div>}
             {selectedJob && <>
-              <div className="application-window-summary"><div className="application-window-heading"><div><span className="application-window-label">Application window</span><span className={`application-badge ${selectedApplicationStatus.toLowerCase()}`}>{selectedApplicationStatus}</span></div><span className="application-countdown">{selectedApplicationStatus === 'Expired' ? (selectedJob.status === 'Open' ? 'Deadline passed' : 'Unavailable') : `${remainingTime(selectedJob.applicationEndAt, clockNow + serverClockOffset)} until closing`}</span></div><div className="application-window-dates"><span><small>Opens</small><strong>{displayDateTime(selectedJob.applicationStartAt)}</strong></span><span><small>Closes</small><strong>{displayDateTime(selectedJob.applicationEndAt)}</strong></span></div></div>
+              <div className="application-window-summary"><div className="application-window-heading"><div><span className="application-window-label">Application window</span><span className={`application-badge ${selectedApplicationStatus === 'Deleted' ? 'expired' : selectedApplicationStatus.toLowerCase()}`}>{selectedApplicationStatus}</span></div><span className="application-countdown">{selectedApplicationStatus === 'Deleted' ? 'Archived recruitment history' : selectedApplicationStatus === 'Expired' ? (selectedJob.status === 'Open' ? 'Deadline passed' : 'Unavailable') : `${remainingTime(selectedJob.applicationEndAt, clockNow + serverClockOffset)} until closing`}</span></div><div className="application-window-dates"><span><small>Opens</small><strong>{displayDateTime(selectedJob.applicationStartAt)}</strong></span><span><small>Closes</small><strong>{displayDateTime(selectedJob.applicationEndAt)}</strong></span></div></div>
               <div className="table-toolbar"><div className="candidate-search"><Search size={15} /><input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder="Search applicants" aria-label="Search applicants" /></div>{!rankedMode && <label className="filter-select"><Filter size={14} /><select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }} aria-label="Filter by decision"><option>All applicants</option>{decisions.map((decision) => <option key={decision}>{decision}</option>)}</select><ChevronDown size={13} /></label>}<button className="icon-button filter-button" aria-label="Refresh candidate list" onClick={refresh}><ListFilter size={16} /></button></div>
               <div className="candidate-table-wrap"><table className="candidate-table"><thead><tr><th><span>Candidate <ArrowDownUp size={12} /></span></th><th>Applied for</th><th><span>{rankedMode ? 'AI score' : 'Score'} <ArrowDown size={12} /></span></th><th>Decision</th><th /></tr></thead><tbody>
                 {candidateLoading ? <tr><td colSpan="5" className="empty-state">Loading applicants...</td></tr> : rows.map((candidate) => <tr key={candidate.id} onClick={() => openCandidate(candidate)} tabIndex={0} onKeyDown={(event) => event.key === 'Enter' && openCandidate(candidate)}><td><div className="candidate-name-cell"><Avatar candidate={candidate} /><span><strong>{candidate.name}</strong><small>{candidate.location}</small></span></div></td><td><span className="role-cell">{selectedJob.title}</span><small className="applied-date">{candidate.date}</small></td><td>{candidate.score === null ? <span className="score-pending">Not evaluated</span> : <div className="score-cell"><div className="score-ring" style={{ '--score': `${candidate.score * 10}%` }}><span>{candidate.score.toFixed(1)}</span></div><span className="score-denom">/ 10</span></div>}</td><td><Status status={candidate.status} /></td><td><button className="row-more" aria-label={`Review ${candidate.name}`} onClick={(event) => { event.stopPropagation(); openCandidate(candidate); }}><MoreHorizontal size={17} /></button></td></tr>)}
@@ -351,6 +378,7 @@ function App() {
 
     {selectedCandidate && <CandidateDrawer candidate={selectedCandidate} decisionDraft={decisionDraft} setDecisionDraft={setDecisionDraft} decisionNote={decisionNote} setDecisionNote={setDecisionNote} onClose={() => setSelectedCandidate(null)} onSave={saveDecision} onEvaluate={evaluateCandidate} onResume={viewResume} busyAction={busyAction} />}
     {showJobModal && <JobModal onClose={() => setShowJobModal(false)} onSubmit={createJob} busy={busyAction === 'job'} />}
+    {jobToDelete && <DeleteJobDialog job={jobToDelete} busy={deletingJobId === jobToDelete.id} onCancel={() => { if (!deletingJobId) setJobToDelete(null); }} onConfirm={deleteJob} />}
     {toast && <div className="toast"><Check size={16} />{toast}</div>}
   </div>;
 }
@@ -376,6 +404,18 @@ function CandidateDrawer({ candidate, decisionDraft, setDecisionDraft, decisionN
 
 function JobModal({ onClose, onSubmit, busy }) {
   return <div className="overlay modal-overlay" onClick={onClose}><div className="job-modal" role="dialog" aria-modal="true" aria-labelledby="job-modal-title" onClick={(event) => event.stopPropagation()}><div className="modal-heading"><div className="modal-icon"><BriefcaseBusiness size={19} /></div><button className="icon-button" aria-label="Close" onClick={onClose}><X size={18} /></button></div><h2 id="job-modal-title">Create a new job</h2><p>Define requirements and set the candidate application window.</p><form onSubmit={onSubmit}><label>Job title<input name="title" required maxLength={160} placeholder="e.g. Senior Product Designer" /></label><div className="form-two"><label>Department<input name="department" maxLength={100} placeholder="e.g. Design" /></label><label>Employment type<select name="employmentType"><option>Full-time</option><option>Contract</option><option>Part-time</option><option>Internship</option></select></label></div><div className="form-two"><label>Applications open<input name="applicationStartAt" type="datetime-local" required /></label><label>Applications close<input name="applicationEndAt" type="datetime-local" required /></label></div><p className="date-time-help">Times use your device’s local time and are stored as UTC.</p><label>Job description<textarea name="description" maxLength={5000} placeholder="Describe role responsibilities" /></label><label>Required skills<input name="requiredSkills" placeholder="React, TypeScript, Accessibility" /></label><label>Preferred skills<input name="preferredSkills" placeholder="Testing, Design systems" /></label><div className="form-two"><label>Minimum years<input name="minExperience" type="number" min="0" max="60" /></label><label>Maximum years<input name="maxExperience" type="number" min="0" max="60" /></label></div><label>Work location<input name="location" maxLength={160} placeholder="e.g. Remote, New York" /></label><div className="modal-note"><Sparkles size={15} />AI evaluates only the requirements above. HR makes the final decision.</div><div className="modal-actions"><button type="button" className="button secondary" onClick={onClose}>Cancel</button><button type="submit" className="button primary" disabled={busy}><Plus size={16} />{busy ? 'Creating...' : 'Create job'}</button></div></form></div></div>;
+}
+
+function DeleteJobDialog({ job, busy, onCancel, onConfirm }) {
+  return <div className="overlay modal-overlay" onClick={onCancel}>
+    <section className="job-modal delete-job-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-job-title" aria-describedby="delete-job-message" onClick={(event) => event.stopPropagation()}>
+      <div className="modal-heading"><div className="modal-icon delete-modal-icon"><Trash2 size={19} /></div><button className="icon-button" aria-label="Close delete confirmation" onClick={onCancel} disabled={busy}><X size={18} /></button></div>
+      <h2 id="delete-job-title">Delete job role?</h2>
+      <p className="delete-job-name">{job.title}</p>
+      <p id="delete-job-message">Are you sure you want to delete this job? Existing candidate applications and screening records will be preserved.</p>
+      <div className="modal-actions"><button type="button" className="button secondary" onClick={onCancel} disabled={busy}>Cancel</button><button type="button" className="button danger" onClick={onConfirm} disabled={busy}><Trash2 size={16} />{busy ? 'Deleting...' : 'Confirm Delete'}</button></div>
+    </section>
+  </div>;
 }
 
 function ApplicantPage() {

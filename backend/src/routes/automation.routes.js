@@ -6,7 +6,7 @@ import { asyncHandler } from '../middleware/async-handler.js';
 const router = Router();
 
 router.get('/daily-shortlist', asyncHandler(async (_req, res) => {
-  const jobs = await Job.find({ status: 'Open' }).sort({ createdAt: -1 }).select('title department employmentType');
+  const jobs = await Job.find({ status: 'Open', isDeleted: { $ne: true } }).sort({ createdAt: -1 }).select('title department employmentType');
   const data = await Promise.all(jobs.map(async (job) => {
     const filter = { jobId: job._id };
     const scoredFilter = { ...filter, 'evaluation.overallScore': { $type: 'number' } };
