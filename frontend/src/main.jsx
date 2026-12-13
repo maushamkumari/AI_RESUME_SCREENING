@@ -333,6 +333,14 @@ function App() {
     { title: 'AI ranked', value: summary.rankedCount || 0, icon: Sparkles, tone: 'green' },
   ];
   const greetingName = (admin?.email || 'HR').split('@')[0].replace(/[._-]/g, ' ');
+  const localHour = new Date(clockNow).getHours();
+  const timeGreeting = localHour >= 5 && localHour < 12
+    ? 'Good Morning ☀️'
+    : localHour >= 12 && localHour < 17
+      ? 'Good Afternoon 🌤️'
+      : localHour >= 17 && localHour < 21
+        ? 'Good Evening 🌆'
+        : 'Good Night 🌙';
   const selectedApplicationStatus = selectedJob ? (selectedJob.isDeleted ? 'Deleted' : getApplicationStatus(selectedJob, clockNow + serverClockOffset)) : '';
   const navigationJobs = jobs.filter((job) => showArchivedJobs ? job.isDeleted : !job.isDeleted && job.status === 'Open');
 
@@ -353,7 +361,7 @@ function App() {
     <main className="main-area" id="top">
       <header className="topbar"><div className="breadcrumb"><span>Workspace</span><ChevronRight size={14} /><strong>{activeNav}</strong></div><div className="top-actions"><div className="search-global"><Search size={16} /><input value={query} onChange={(event) => { setQuery(event.target.value); if (page !== 1) setPage(1); }} placeholder="Search candidates..." aria-label="Search candidates" /><kbd>Ctrl K</kbd></div><button className="top-icon" aria-label="Refresh dashboard" onClick={refresh}><Bell size={18} /></button><div className="top-divider" /><button className="top-profile" onClick={signOut}><div className="profile-avatar small">{initials(admin?.email?.split('@')[0])}</div><ChevronDown size={14} /></button></div></header>
       <div className="page-content">
-        <section className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> LIVE WORKSPACE</div><h1>Good morning, {greetingName}</h1><p>Review candidates using evidence tied to each job’s criteria.</p></div><div className="welcome-actions"><button className="button secondary" onClick={() => { setShowArchivedJobs((value) => !value); setSelectedJobId(''); }}><Archive size={16} /> {showArchivedJobs ? 'Active jobs' : 'Archived jobs'}</button><button className="button secondary" onClick={copyApplicationLink} disabled={!selectedJob || selectedJob.isDeleted}><Upload size={16} /> Copy application link</button><button className="button primary" onClick={() => setShowJobModal(true)}><Plus size={17} /> Create a job</button></div></section>
+        <section className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> LIVE WORKSPACE</div><h1>{timeGreeting}, {greetingName}</h1><p>Review candidates using evidence tied to each job’s criteria.</p></div><div className="welcome-actions"><button className="button secondary" onClick={() => { setShowArchivedJobs((value) => !value); setSelectedJobId(''); }}><Archive size={16} /> {showArchivedJobs ? 'Active jobs' : 'Archived jobs'}</button><button className="button secondary" onClick={copyApplicationLink} disabled={!selectedJob || selectedJob.isDeleted}><Upload size={16} /> Copy application link</button><button className="button primary" onClick={() => setShowJobModal(true)}><Plus size={17} /> Create a job</button></div></section>
         {pageError && <div className="inline-error"><span>{pageError}</span><button onClick={() => { setPageError(''); refresh(); }}>Retry</button></div>}
         <section className="metric-grid" aria-label="Hiring overview">{metrics.map(({ title, value, icon: Icon, tone }) => <article className="metric-card" key={title}><div className="metric-heading"><span>{title}</span><span className={`metric-icon ${tone}`}><Icon size={17} /></span></div><div className="metric-value">{value}</div><div className="metric-foot">Live from your workspace database<span>{title === 'AI ranked' ? 'Scored candidates' : 'Current total'}</span></div></article>)}</section>
         <section className="content-grid">
