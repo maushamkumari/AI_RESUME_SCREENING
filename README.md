@@ -68,6 +68,12 @@ An importable daily workflow is available at `n8n/daily-shortlist-email.json`; s
 
 Copy `.env.example` to `.env`. Never put secrets in frontend variables. Vite-exposed variables are public to browsers, so credentials such as the Gemini API key belong only in the backend environment.
 
+### Job application windows
+
+New jobs require an application opening date-time and closing date-time. The browser date-time picker uses the recruiter’s local time and sends an ISO timestamp with its timezone; the API validates the pair and stores both as MongoDB `Date` values. Applications are accepted starting at the opening instant and rejected at or after the closing instant using backend server time. Public application links remain available to show Upcoming, Active, or Expired status. Existing jobs without stored dates remain active for backward compatibility.
+
+Verify the window boundaries with `npm test --prefix backend`. This covers future openings, the inclusive opening instant, the exclusive closing instant, legacy jobs, and timezone parsing.
+
 ### Container deployment preparation
 
 The Docker Compose setup runs MongoDB, the FastAPI parser, the Express API, the production React frontend, and n8n. It keeps MongoDB data, uploaded resumes, and n8n state in named volumes. Its MongoDB volume is separate from any MongoDB service already installed on your computer; the compose stack does not modify or import that existing database.

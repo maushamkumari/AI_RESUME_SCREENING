@@ -15,8 +15,21 @@ const jobSchema = new Schema({
   description: { type: String, trim: true, maxlength: 5000, default: '' },
   employmentType: { type: String, enum: ['Full-time', 'Part-time', 'Contract', 'Internship'], default: 'Full-time' },
   status: { type: String, enum: ['Open', 'Paused', 'Closed'], default: 'Open', index: true },
+  applicationStartAt: { type: Date, default: null },
+  applicationEndAt: { type: Date, default: null },
   criteria: { type: criteriaSchema, default: () => ({}) },
 }, { timestamps: true, toJSON: { virtuals: true, transform: (_doc, value) => { value.id = value._id.toString(); delete value._id; delete value.__v; return value; } } });
+
+jobSchema.pre('validate', function validateApplicationWindow(next) {
+  const start = this.applicationStartAt;
+  const end = this.applicationEndAt;
+  if ((start && !end) || (!start && end)) {
+    this.invalidate('applicationEndAt', 'Application opening and closing date-times must be provided together.');
+  } else if (start && end && end <= start) {
+    this.invalidate('applicationEndAt', 'Application closing date-time must be later than opening date-time.');
+  }
+  next();
+});
 
 jobSchema.index({ status: 1, createdAt: -1 });
 

@@ -9,6 +9,7 @@ import Candidate from '../models/Candidate.js';
 import Job from '../models/Job.js';
 import { asyncHandler } from '../middleware/async-handler.js';
 import { HttpError, optionalString, requiredString } from '../lib/validation.js';
+import { assertApplicationsOpen, serializeJobWindow } from '../lib/application-window.js';
 
 const router = Router();
 const uploadDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '../../uploads');
@@ -54,21 +55,27 @@ async function extractText(file, filename) {
 }
 
 router.get('/jobs', asyncHandler(async (_req, res) => {
-  const data = await Job.find({ status: 'Open' }).sort({ createdAt: -1 }).select('title department description employmentType criteria createdAt');
-  return res.json({ data });
+  const now = new Date();
+  const jobs = await Job.find({ status: 'Open' }).sort({ createdAt: -1 }).select('title department description employmentType criteria applicationStartAt applicationEndAt createdAt');
+  return res.json({ data: jobs.map((job) => serializeJobWindow(job, now)), serverTime: now.toISOString() });
 }));
 
 router.get('/jobs/:jobId', asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.jobId)) throw new HttpError(404, 'JOB_NOT_FOUND', 'This job opening is not available.');
-  const job = await Job.findOne({ _id: req.params.jobId, status: 'Open' });
+  const job = await Job.findById(req.params.jobId);
   if (!job) throw new HttpError(404, 'JOB_NOT_FOUND', 'This job opening is not available.');
-  return res.json({ data: job });
+  const now = new Date();
+  return res.json({ data: serializeJobWindow(job, now), serverTime: now.toISOString() });
 }));
 
 router.post('/jobs/:jobId/applications', upload.single('resume'), asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.jobId)) throw new HttpError(404, 'JOB_NOT_FOUND', 'This job opening is not available.');
   const job = await Job.findOne({ _id: req.params.jobId, status: 'Open' });
   if (!job) throw new HttpError(404, 'JOB_NOT_FOUND', 'This job opening is not available.');
+  // Capture the server receipt time after upload parsing and before expensive resume parsing.
+  // A submission received at or after the closing instant is always rejected.
+  const receivedAt = new Date();
+  assertApplicationsOpen(job, receivedAt);
   if (!req.file) throw new HttpError(400, 'RESUME_REQUIRED', 'Choose a PDF or DOCX resume to continue.');
 
   const filename = safeOriginalName(req.file.originalname);

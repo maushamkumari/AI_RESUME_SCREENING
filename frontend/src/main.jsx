@@ -23,6 +23,33 @@ function displayDate(value) {
   return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value));
 }
 
+function displayDateTime(value) {
+  if (!value) return 'Not scheduled';
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZoneName: 'short' }).format(new Date(value));
+}
+
+function getApplicationStatus(job, now = Date.now()) {
+  if (job.status !== 'Open') return 'Expired';
+  const start = job.applicationStartAt ? new Date(job.applicationStartAt).getTime() : null;
+  const end = job.applicationEndAt ? new Date(job.applicationEndAt).getTime() : null;
+  if (start === null && end === null) return 'Active';
+  if (start === null || end === null) return 'Expired';
+  if (now < start) return 'Upcoming';
+  if (now >= end) return 'Expired';
+  return 'Active';
+}
+
+function remainingTime(value, now = Date.now()) {
+  if (!value) return 'No deadline';
+  const seconds = Math.floor((new Date(value).getTime() - now) / 1000);
+  if (seconds <= 0) return 'Deadline passed';
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainder = seconds % 60;
+  return `${days ? `${days}d ` : ''}${hours}h ${minutes}m ${remainder}s`;
+}
+
 function presentCandidate(candidate, index = 0) {
   return {
     ...candidate,
@@ -68,6 +95,8 @@ function App() {
   const [pageError, setPageError] = useState('');
   const [toast, setToast] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
+  const [clockNow, setClockNow] = useState(Date.now());
+  const [serverClockOffset, setServerClockOffset] = useState(0);
 
   const selectedJob = jobs.find((job) => job.id === selectedJobId) || null;
   const notify = (message) => { setToast(message); window.setTimeout(() => setToast(''), 3200); };
@@ -93,6 +122,7 @@ function App() {
       if (cancelled) return;
       setAdmin(identity.admin);
       setJobs(jobResult.data || []);
+      if (jobResult.serverTime) setServerClockOffset(Date.parse(jobResult.serverTime) - Date.now());
       setSummary(dashboard.data || {});
       setSelectedJobId((current) => jobResult.data.some((job) => job.id === current) ? current : jobResult.data[0]?.id || '');
     }).catch((error) => {
@@ -102,6 +132,11 @@ function App() {
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [token, refreshKey]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!token || !selectedJobId) { setCandidates([]); setTotalCandidates(0); return undefined; }
@@ -215,6 +250,12 @@ function App() {
   async function createJob(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const startValue = form.get('applicationStartAt');
+    const endValue = form.get('applicationEndAt');
+    if (!startValue || !endValue || new Date(endValue) <= new Date(startValue)) {
+      notify('The closing date and time must be later than the opening date and time.');
+      return;
+    }
     const numberOrNull = (value) => value === '' ? null : Number(value);
     setBusyAction('job');
     try {
@@ -231,6 +272,8 @@ function App() {
           preferredSkills: String(form.get('preferredSkills') || '').split(',').map((item) => item.trim()).filter(Boolean),
           minExperience: numberOrNull(form.get('minExperience')),
           maxExperience: numberOrNull(form.get('maxExperience')),
+          applicationStartAt: new Date(startValue).toISOString(),
+          applicationEndAt: new Date(endValue).toISOString(),
         },
       });
       setShowJobModal(false);
@@ -264,6 +307,7 @@ function App() {
     { title: 'AI ranked', value: summary.rankedCount || 0, icon: Sparkles, tone: 'green' },
   ];
   const greetingName = (admin?.email || 'HR').split('@')[0].replace(/[._-]/g, ' ');
+  const selectedApplicationStatus = selectedJob ? getApplicationStatus(selectedJob, clockNow + serverClockOffset) : '';
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -289,6 +333,7 @@ function App() {
           <div className="panel candidates-panel"><div className="panel-header"><div><div className="panel-title-line"><h2>{rankedMode ? 'Top 10 candidates' : 'All applicants'}</h2>{rankedMode && <span className="subtle-badge"><Sparkles size={12} /> Evidence ranked</span>}</div><p>{rankedMode ? 'Highest scored candidates for the selected job' : 'Review each application and record a human decision'}</p></div><button className="text-link" onClick={() => { setActiveNav(rankedMode ? 'Candidates' : 'Overview'); setPage(1); }}>{rankedMode ? 'View all applicants' : 'Back to overview'} <ArrowRight size={15} /></button></div>
             {selectedJob ? <div className="job-focus"><div className="job-focus-left"><span className="focus-icon"><BriefcaseBusiness size={17} /></span><div><strong>{selectedJob.title}</strong><span>{selectedJob.department || 'Team'} · {selectedJob.employmentType}</span></div></div><div className="job-focus-controls"><span className="applicant-count"><Users size={14} />{selectedJob.applicantCount || 0} applicants</span><div className="menu-wrap"><button className="icon-button" aria-label="Job options" onClick={() => setShowJobMenu(!showJobMenu)}><MoreHorizontal size={19} /></button>{showJobMenu && <div className="dropdown-menu"><button onClick={() => { setShowJobMenu(false); setShowJobModal(true); }}>Create another job</button><button onClick={() => { setShowJobMenu(false); copyApplicationLink(); }}>Copy application link</button></div>}</div></div></div> : <div className="empty-panel-message"><BriefcaseBusiness size={26} /><strong>No open jobs yet</strong><span>Create a job with clear, job-related requirements to start receiving candidates.</span><button className="button primary" onClick={() => setShowJobModal(true)}><Plus size={15} /> Create your first job</button></div>}
             {selectedJob && <>
+              <div className="application-window-summary"><div className="application-window-heading"><div><span className="application-window-label">Application window</span><span className={`application-badge ${selectedApplicationStatus.toLowerCase()}`}>{selectedApplicationStatus}</span></div><span className="application-countdown">{selectedApplicationStatus === 'Expired' ? (selectedJob.status === 'Open' ? 'Deadline passed' : 'Unavailable') : `${remainingTime(selectedJob.applicationEndAt, clockNow + serverClockOffset)} until closing`}</span></div><div className="application-window-dates"><span><small>Opens</small><strong>{displayDateTime(selectedJob.applicationStartAt)}</strong></span><span><small>Closes</small><strong>{displayDateTime(selectedJob.applicationEndAt)}</strong></span></div></div>
               <div className="table-toolbar"><div className="candidate-search"><Search size={15} /><input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder="Search applicants" aria-label="Search applicants" /></div>{!rankedMode && <label className="filter-select"><Filter size={14} /><select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }} aria-label="Filter by decision"><option>All applicants</option>{decisions.map((decision) => <option key={decision}>{decision}</option>)}</select><ChevronDown size={13} /></label>}<button className="icon-button filter-button" aria-label="Refresh candidate list" onClick={refresh}><ListFilter size={16} /></button></div>
               <div className="candidate-table-wrap"><table className="candidate-table"><thead><tr><th><span>Candidate <ArrowDownUp size={12} /></span></th><th>Applied for</th><th><span>{rankedMode ? 'AI score' : 'Score'} <ArrowDown size={12} /></span></th><th>Decision</th><th /></tr></thead><tbody>
                 {candidateLoading ? <tr><td colSpan="5" className="empty-state">Loading applicants...</td></tr> : rows.map((candidate) => <tr key={candidate.id} onClick={() => openCandidate(candidate)} tabIndex={0} onKeyDown={(event) => event.key === 'Enter' && openCandidate(candidate)}><td><div className="candidate-name-cell"><Avatar candidate={candidate} /><span><strong>{candidate.name}</strong><small>{candidate.location}</small></span></div></td><td><span className="role-cell">{selectedJob.title}</span><small className="applied-date">{candidate.date}</small></td><td>{candidate.score === null ? <span className="score-pending">Not evaluated</span> : <div className="score-cell"><div className="score-ring" style={{ '--score': `${candidate.score * 10}%` }}><span>{candidate.score.toFixed(1)}</span></div><span className="score-denom">/ 10</span></div>}</td><td><Status status={candidate.status} /></td><td><button className="row-more" aria-label={`Review ${candidate.name}`} onClick={(event) => { event.stopPropagation(); openCandidate(candidate); }}><MoreHorizontal size={17} /></button></td></tr>)}
@@ -330,7 +375,7 @@ function CandidateDrawer({ candidate, decisionDraft, setDecisionDraft, decisionN
 }
 
 function JobModal({ onClose, onSubmit, busy }) {
-  return <div className="overlay modal-overlay" onClick={onClose}><div className="job-modal" role="dialog" aria-modal="true" aria-labelledby="job-modal-title" onClick={(event) => event.stopPropagation()}><div className="modal-heading"><div className="modal-icon"><BriefcaseBusiness size={19} /></div><button className="icon-button" aria-label="Close" onClick={onClose}><X size={18} /></button></div><h2 id="job-modal-title">Create a new job</h2><p>Define job-related requirements before candidates are screened.</p><form onSubmit={onSubmit}><label>Job title<input name="title" required maxLength={160} placeholder="e.g. Senior Product Designer" /></label><div className="form-two"><label>Department<input name="department" maxLength={100} placeholder="e.g. Design" /></label><label>Employment type<select name="employmentType"><option>Full-time</option><option>Contract</option><option>Part-time</option><option>Internship</option></select></label></div><label>Job description<textarea name="description" maxLength={5000} placeholder="Describe role responsibilities" /></label><label>Required skills<input name="requiredSkills" placeholder="React, TypeScript, Accessibility" /></label><label>Preferred skills<input name="preferredSkills" placeholder="Testing, Design systems" /></label><div className="form-two"><label>Minimum years<input name="minExperience" type="number" min="0" max="60" /></label><label>Maximum years<input name="maxExperience" type="number" min="0" max="60" /></label></div><label>Work location<input name="location" maxLength={160} placeholder="e.g. Remote, New York" /></label><div className="modal-note"><Sparkles size={15} />AI evaluates only the requirements above. HR makes the final decision.</div><div className="modal-actions"><button type="button" className="button secondary" onClick={onClose}>Cancel</button><button type="submit" className="button primary" disabled={busy}><Plus size={16} />{busy ? 'Creating...' : 'Create job'}</button></div></form></div></div>;
+  return <div className="overlay modal-overlay" onClick={onClose}><div className="job-modal" role="dialog" aria-modal="true" aria-labelledby="job-modal-title" onClick={(event) => event.stopPropagation()}><div className="modal-heading"><div className="modal-icon"><BriefcaseBusiness size={19} /></div><button className="icon-button" aria-label="Close" onClick={onClose}><X size={18} /></button></div><h2 id="job-modal-title">Create a new job</h2><p>Define requirements and set the candidate application window.</p><form onSubmit={onSubmit}><label>Job title<input name="title" required maxLength={160} placeholder="e.g. Senior Product Designer" /></label><div className="form-two"><label>Department<input name="department" maxLength={100} placeholder="e.g. Design" /></label><label>Employment type<select name="employmentType"><option>Full-time</option><option>Contract</option><option>Part-time</option><option>Internship</option></select></label></div><div className="form-two"><label>Applications open<input name="applicationStartAt" type="datetime-local" required /></label><label>Applications close<input name="applicationEndAt" type="datetime-local" required /></label></div><p className="date-time-help">Times use your device’s local time and are stored as UTC.</p><label>Job description<textarea name="description" maxLength={5000} placeholder="Describe role responsibilities" /></label><label>Required skills<input name="requiredSkills" placeholder="React, TypeScript, Accessibility" /></label><label>Preferred skills<input name="preferredSkills" placeholder="Testing, Design systems" /></label><div className="form-two"><label>Minimum years<input name="minExperience" type="number" min="0" max="60" /></label><label>Maximum years<input name="maxExperience" type="number" min="0" max="60" /></label></div><label>Work location<input name="location" maxLength={160} placeholder="e.g. Remote, New York" /></label><div className="modal-note"><Sparkles size={15} />AI evaluates only the requirements above. HR makes the final decision.</div><div className="modal-actions"><button type="button" className="button secondary" onClick={onClose}>Cancel</button><button type="submit" className="button primary" disabled={busy}><Plus size={16} />{busy ? 'Creating...' : 'Create job'}</button></div></form></div></div>;
 }
 
 function ApplicantPage() {
@@ -340,10 +385,22 @@ function ApplicantPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [clockNow, setClockNow] = useState(Date.now());
+  const [serverClockOffset, setServerClockOffset] = useState(0);
 
   useEffect(() => {
-    apiRequest(`/public/jobs/${encodeURIComponent(jobId)}`).then((result) => setJob(result.data)).catch((requestError) => setError(requestError.message)).finally(() => setLoading(false));
+    apiRequest(`/public/jobs/${encodeURIComponent(jobId)}`).then((result) => {
+      setJob(result.data);
+      if (result.serverTime) setServerClockOffset(Date.parse(result.serverTime) - Date.now());
+    }).catch((requestError) => setError(requestError.message)).finally(() => setLoading(false));
   }, [jobId]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const applicationState = job ? getApplicationStatus(job, clockNow + serverClockOffset) : '';
 
   async function submitApplication(event) {
     event.preventDefault();
@@ -360,7 +417,37 @@ function ApplicantPage() {
     finally { setSubmitting(false); }
   }
 
-  return <main className="apply-shell"><a className="apply-brand" href="/"><span className="brand-mark"><i /><i /><i /><i /></span><span>talentflow</span></a>{loading ? <div className="apply-card">Loading job opening...</div> : submitted ? <section className="apply-card apply-success"><div className="success-icon"><Check size={24} /></div><p className="login-eyebrow">APPLICATION RECEIVED</p><h1>Thanks for applying</h1><p>Your resume was received for <strong>{job?.title}</strong>. The hiring team will review applications with job-related criteria.</p></section> : job ? <section className="apply-card"><p className="login-eyebrow">CANDIDATE APPLICATION</p><h1>{job.title}</h1><p className="apply-job-meta">{[job.department, job.employmentType, job.criteria?.location].filter(Boolean).join(' · ')}</p>{job.description && <p className="apply-description">{job.description}</p>}{error && <div className="form-error">{error}</div>}<form onSubmit={submitApplication} encType="multipart/form-data"><div className="form-two"><label>Full name<input name="name" required maxLength={160} autoComplete="name" /></label><label>Email<input name="email" type="email" required maxLength={254} autoComplete="email" /></label></div><div className="form-two"><label>Current role<input name="currentTitle" maxLength={160} placeholder="Optional" /></label><label>Location<input name="location" maxLength={160} placeholder="Optional" /></label></div><label>Phone<input name="phone" type="tel" maxLength={40} placeholder="Optional" /></label><label>Resume file<div className="file-input-wrap"><Upload size={18} /><input name="resume" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required /><small>PDF or DOCX, 10 MB max</small></div></label><div className="apply-privacy">Your resume is stored for the hiring team. HR may request an AI-assisted comparison against this job’s criteria. AI does not make hiring decisions.</div><button className="button primary login-submit" disabled={submitting}>{submitting ? 'Submitting application...' : 'Submit application'}</button></form></section> : <section className="apply-card"><h1>Job unavailable</h1><p>{error || 'This job is no longer accepting applications.'}</p></section>}<footer className="login-footer">AI Resume Screening · Human review for every candidate</footer></main>;
-}
+  const statusMessage = applicationState === 'Upcoming'
+    ? 'Applications Not Yet Open'
+    : applicationState === 'Expired'
+      ? job.status !== 'Open' ? 'This job is currently unavailable.' : 'Application Closed — the deadline for this job has passed.'
+      : '';
 
+  return <main className="apply-shell">
+    <a className="apply-brand" href="/"><span className="brand-mark"><i /><i /><i /><i /></span><span>talentflow</span></a>
+    {loading ? <div className="apply-card">Loading job opening...</div>
+      : submitted ? <section className="apply-card apply-success"><div className="success-icon"><Check size={24} /></div><p className="login-eyebrow">APPLICATION RECEIVED</p><h1>Thanks for applying</h1><p>Your resume was received for <strong>{job?.title}</strong>. The hiring team will review applications with job-related criteria.</p></section>
+        : job ? <section className="apply-card">
+          <p className="login-eyebrow">CANDIDATE APPLICATION</p><h1>{job.title}</h1>
+          <p className="apply-job-meta">{[job.department, job.employmentType, job.criteria?.location].filter(Boolean).join(' · ')}</p>
+          <div className="public-window">
+            <div className="public-window-heading"><span className={`application-badge ${applicationState.toLowerCase()}`}>{applicationState}</span><span className="application-countdown">{applicationState === 'Upcoming' ? `Opens in ${remainingTime(job.applicationStartAt, clockNow + serverClockOffset)}` : applicationState === 'Active' ? `${remainingTime(job.applicationEndAt, clockNow + serverClockOffset)} remaining` : statusMessage}</span></div>
+            <div className="application-window-dates"><span><small>Applications open</small><strong>{displayDateTime(job.applicationStartAt)}</strong></span><span><small>Deadline</small><strong>{displayDateTime(job.applicationEndAt)}</strong></span></div>
+          </div>
+          {statusMessage && <div className={`window-message ${applicationState.toLowerCase()}`}>{statusMessage}</div>}
+          {job.description && <p className="apply-description">{job.description}</p>}
+          {error && <div className="form-error">{error}</div>}
+          {applicationState === 'Active' && <form onSubmit={submitApplication} encType="multipart/form-data">
+            <div className="form-two"><label>Full name<input name="name" required maxLength={160} autoComplete="name" /></label><label>Email<input name="email" type="email" required maxLength={254} autoComplete="email" /></label></div>
+            <div className="form-two"><label>Current role<input name="currentTitle" maxLength={160} placeholder="Optional" /></label><label>Location<input name="location" maxLength={160} placeholder="Optional" /></label></div>
+            <label>Phone<input name="phone" type="tel" maxLength={40} placeholder="Optional" /></label>
+            <label>Resume file<div className="file-input-wrap"><Upload size={18} /><input name="resume" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required /><small>PDF or DOCX, 10 MB max</small></div></label>
+            <div className="apply-privacy">Your resume is stored for the hiring team. HR may request an AI-assisted comparison against this job’s criteria. AI does not make hiring decisions.</div>
+            <button className="button primary login-submit" disabled={submitting || applicationState !== 'Active'}>{submitting ? 'Submitting application...' : 'Submit application'}</button>
+          </form>}
+        </section>
+          : <section className="apply-card"><h1>Job unavailable</h1><p>{error || 'This job is no longer accepting applications.'}</p></section>}
+    <footer className="login-footer">AI Resume Screening · Human review for every candidate</footer>
+  </main>;
+}
 createRoot(document.getElementById('root')).render(<App />);

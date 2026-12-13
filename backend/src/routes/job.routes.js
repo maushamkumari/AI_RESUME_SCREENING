@@ -4,6 +4,7 @@ import Candidate from '../models/Candidate.js';
 import Job from '../models/Job.js';
 import { asyncHandler } from '../middleware/async-handler.js';
 import { boundedNumber, HttpError, optionalString, requiredString, stringArray } from '../lib/validation.js';
+import { parseApplicationDate, serializeJobWindow } from '../lib/application-window.js';
 
 const router = Router();
 const employmentTypes = new Set(['Full-time', 'Part-time', 'Contract', 'Internship']);
@@ -26,13 +27,14 @@ function criteriaFrom(body, current = {}) {
 }
 
 router.get('/', asyncHandler(async (_req, res) => {
+  const now = new Date();
   const [jobRecords, counts] = await Promise.all([
     Job.find().sort({ createdAt: -1 }),
     Candidate.aggregate([{ $group: { _id: '$jobId', count: { $sum: 1 } } }]),
   ]);
   const countByJob = new Map(counts.map((item) => [String(item._id), item.count]));
-  const data = jobRecords.map((job) => ({ ...job.toJSON(), applicantCount: countByJob.get(String(job._id)) || 0 }));
-  res.json({ data });
+  const data = jobRecords.map((job) => ({ ...serializeJobWindow(job, now), applicantCount: countByJob.get(String(job._id)) || 0 }));
+  res.json({ data, serverTime: now.toISOString() });
 }));
 
 router.post('/', asyncHandler(async (req, res) => {
@@ -42,7 +44,10 @@ router.post('/', asyncHandler(async (req, res) => {
   const description = optionalString(body.description, 'description', 5000);
   const employmentType = body.employmentType || 'Full-time';
   if (!employmentTypes.has(employmentType)) throw new HttpError(400, 'VALIDATION_ERROR', 'employmentType must be Full-time, Part-time, Contract, or Internship.');
-  const job = await Job.create({ title, department, description, employmentType, status: 'Open', criteria: criteriaFrom(body) });
+  const applicationStartAt = parseApplicationDate(body.applicationStartAt, 'applicationStartAt');
+  const applicationEndAt = parseApplicationDate(body.applicationEndAt, 'applicationEndAt');
+  if (applicationEndAt <= applicationStartAt) throw new HttpError(400, 'VALIDATION_ERROR', 'Application closing date-time must be later than opening date-time.');
+  const job = await Job.create({ title, department, description, employmentType, status: 'Open', applicationStartAt, applicationEndAt, criteria: criteriaFrom(body) });
   return res.status(201).json({ data: job });
 }));
 
@@ -61,6 +66,14 @@ router.patch('/:jobId', asyncHandler(async (req, res) => {
   if ('status' in body) {
     if (!jobStatuses.has(body.status)) throw new HttpError(400, 'VALIDATION_ERROR', 'status must be Open, Paused, or Closed.');
     job.status = body.status;
+  }
+  if ('applicationStartAt' in body) job.applicationStartAt = parseApplicationDate(body.applicationStartAt, 'applicationStartAt');
+  if ('applicationEndAt' in body) job.applicationEndAt = parseApplicationDate(body.applicationEndAt, 'applicationEndAt');
+  if ((job.applicationStartAt && !job.applicationEndAt) || (!job.applicationStartAt && job.applicationEndAt)) {
+    throw new HttpError(400, 'VALIDATION_ERROR', 'Application opening and closing date-times must be provided together.');
+  }
+  if (job.applicationStartAt && job.applicationEndAt && job.applicationEndAt <= job.applicationStartAt) {
+    throw new HttpError(400, 'VALIDATION_ERROR', 'Application closing date-time must be later than opening date-time.');
   }
   job.criteria = criteriaFrom(body, job.criteria);
   await job.save();
